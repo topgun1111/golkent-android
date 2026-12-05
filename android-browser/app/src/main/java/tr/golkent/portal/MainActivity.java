@@ -22,7 +22,7 @@ import java.util.*;
 public class MainActivity extends Activity {
     private static final String ORIGIN="https://golkent.gamer.gd";
     private static final String HOME=ORIGIN+"/portal.php";
-    private static final int PICK=21, CAMERA=22;
+    private static final int CAMERA=22;
     private FrameLayout frame;
     private LinearLayout browserRoot;
     private View fullScreen;
@@ -34,7 +34,9 @@ public class MainActivity extends Activity {
     private ProgressBar progress;
     private TextView status;
     private final ArrayDeque<WebView> pages=new ArrayDeque<>();
-    private ValueCallback<Uri[]> chooser;
+    private UploadPicker uploads;
+    private FolderUpload folders;
+    private WebView cameraOwner;
     private PermissionRequest camera;
     private String bridgeScript;
     private boolean documentStart;
@@ -46,6 +48,7 @@ public class MainActivity extends Activity {
         updateUi=new UpdateUi(this);
         sessions=new SessionState(this);
         blobs=new BlobDownloads(this);downloads=new DownloadPanel(this,blobs);
+        uploads=new UploadPicker(this);folders=new FolderUpload(this);
         getWindow().setStatusBarColor(Color.rgb(23,58,89));
         getWindow().setNavigationBarColor(Color.rgb(23,58,89));
         try(InputStream in=getAssets().open("bridge.js")) {
@@ -144,7 +147,7 @@ public class MainActivity extends Activity {
     }
     private void close(WebView w){
         if(w==null||pages.size()<=1)return;
-        blobs.cancel(w);
+        blobs.cancel(w);uploads.cancel(w);folders.cancel(w);cancelCamera(w);
         if(w==current())hideFullScreen();
         pages.remove(w);frame.removeView(w);w.destroy();
         if(current()!=null){current().setVisibility(View.VISIBLE);status.setText(current().getTitle());}
@@ -154,7 +157,7 @@ public class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);WebView w=current();if(w!=null&&SessionState.safe(w.getUrl())){out.putString("portal.safe.url",w.getUrl());out.putInt("portal.scroll.x",w.getScrollX());out.putInt("portal.scroll.y",w.getScrollY());}rememberPage();}
     @Override protected void onPause(){super.onPause();rememberPage();for(WebView w:pages)w.onPause();CookieManager.getInstance().flush();}
     @Override protected void onResume(){super.onResume();for(WebView w:pages)w.onResume();}
-    @Override protected void onDestroy(){hideFullScreen();if(updateUi!=null)updateUi.close();if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}if(camera!=null){camera.deny();camera=null;}downloads.close();blobs.close();for(WebView w:pages){frame.removeView(w);w.destroy();}pages.clear();super.onDestroy();}
+    @Override protected void onDestroy(){hideFullScreen();if(updateUi!=null)updateUi.close();uploads.close();folders.close();cancelCamera(null);downloads.close();blobs.close();for(WebView w:pages){frame.removeView(w);w.destroy();}pages.clear();super.onDestroy();}
 
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private WebView makeWebView(){
@@ -180,7 +183,7 @@ public class MainActivity extends Activity {
                 if(trusted(u)||"about:blank".equals(u.toString()))return false;
                 external(u); if(v!=pages.peekFirst())v.post(()->close(v));return true;
             }
-            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){if(v==current())progress.setVisibility(View.VISIBLE);blobs.cancel(v);}
+            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){if(v==current())progress.setVisibility(View.VISIBLE);blobs.cancel(v);uploads.cancel(v);folders.cancel(v);cancelCamera(v);}
             @Override public void onPageFinished(WebView v,String url){
                 if(trusted(url)&&!documentStart&&!bridgeScript.isEmpty())v.evaluateJavascript(bridgeScript,null);
                 if(v==current()){status.setText(v.getTitle()==null?"Gölkent":v.getTitle());progress.setVisibility(View.GONE);restoreScroll(v,url);}
@@ -188,7 +191,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())toast("Sayfa yüklenemedi. Bağlantıyı kontrol edip yenileyin.");}
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
-                blobs.cancel(v);
+                blobs.cancel(v);uploads.cancel(v);folders.cancel(v);cancelCamera(v);
                 boolean active=v==current();if(active)hideFullScreen();
                 pages.remove(v);frame.removeView(v);v.destroy();
                 if(pages.isEmpty()){WebView replacement=makeWebView();show(replacement);SessionState.Page page=sessions.read();restoringUrl=page.url();restoringX=page.x();restoringY=page.y();replacement.loadUrl(page.url());}
@@ -210,13 +213,8 @@ public class MainActivity extends Activity {
             }
             @Override public void onCloseWindow(WebView v){close(v);}
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams params){
-                if(!trusted(v.getUrl())){cb.onReceiveValue(null);return true;}
-                if(chooser!=null)chooser.onReceiveValue(null);chooser=cb;
-                try{
-                    Intent i=params.createIntent();i.addCategory(Intent.CATEGORY_OPENABLE);
-                    if(params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE)i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
-                    startActivityForResult(i,PICK);
-                }catch(Exception e){chooser=null;cb.onReceiveValue(null);toast("Dosya seçici açılamadı");}return true;
+                if(!trusted(v.getUrl())||v!=current()){cb.onReceiveValue(null);return true;}
+                return uploads.choose(v,cb,params);
             }
             @Override public void onPermissionRequest(PermissionRequest r){runOnUiThread(()->{
                 if(!trusted(r.getOrigin())||!trusted(w.getUrl())||!Arrays.asList(r.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)||camera!=null){r.deny();return;}
@@ -224,10 +222,10 @@ public class MainActivity extends Activity {
                     .setNegativeButton("Hayır",(d,i)->r.deny()).setOnCancelListener(d->r.deny()).setPositiveButton("İzin ver",(d,i)->{
                     if(!trusted(w.getUrl())){r.deny();return;}
                     if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)r.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
-                    else{camera=r;requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA);}
+                    else{camera=r;cameraOwner=w;requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA);}
                 }).show();
             });}
-            @Override public void onPermissionRequestCanceled(PermissionRequest r){if(camera==r)camera=null;}
+            @Override public void onPermissionRequestCanceled(PermissionRequest r){if(camera==r){camera=null;cameraOwner=null;}}
         });
         w.setDownloadListener((url,ua,disposition,mime,length)->{
             if(!trusted(url)){toast("Bu dosya uygulama içinde indirilemiyor; tarayıcıda açın.");return;}
@@ -246,11 +244,17 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
-        if(req==PICK&&chooser!=null){ValueCallback<Uri[]> cb=chooser;chooser=null;cb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));}
+        if(folders.result(req,result,data))return;
+        uploads.result(req,result,data);
+    }
+    private void cancelCamera(WebView owner){
+        if(camera!=null&&(owner==null||owner==cameraOwner)){camera.deny();camera=null;cameraOwner=null;}
     }
     @Override public void onRequestPermissionsResult(int req,String[] permissions,int[] results){
         super.onRequestPermissionsResult(req,permissions,results);
-        if(req==CAMERA&&camera!=null){PermissionRequest r=camera;camera=null;if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED&&trusted(current().getUrl()))r.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});else r.deny();}
+        if(uploads.permission(req,results))return;
+        if(req==CAMERA&&camera!=null){PermissionRequest r=camera;WebView owner=cameraOwner;camera=null;cameraOwner=null;
+            if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED&&owner==current()&&trusted(owner.getUrl()))r.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});else r.deny();}
     }
     private void print(WebView w){
         if(!trusted(w.getUrl()))return;
@@ -262,6 +266,8 @@ public class MainActivity extends Activity {
         try{
             JSONObject m=new JSONObject(json);id=m.getString("id");String action=m.getString("action");
             switch(action){
+                case "folderChoose": case "folderRead": case "folderEnd":
+                    folders.handle(w,m,response->{try{reply.postMessage(response.toString());}catch(Exception ignored){}});return;
                 case "begin": case "chunk": case "finish": case "abort":
                     blobs.execute(w,m,response->{try{reply.postMessage(response.toString());}catch(Exception ignored){}});return;
                 case "copy": String text=m.getString("text");if(text.length()>65536)throw new IOException("Metin çok uzun");
