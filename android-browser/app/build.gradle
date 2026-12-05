@@ -1,0 +1,42 @@
+plugins { id 'com.android.application' }
+def versionInfo = new Properties()
+rootProject.file('version.properties').withInputStream { versionInfo.load(it) }
+def signingPath = System.getenv('GOLKENT_KEYSTORE_PATH')
+def signingPassword = System.getenv('GOLKENT_KEYSTORE_PASSWORD')
+def releaseSigningReady = signingPath && signingPassword
+android {
+    namespace 'tr.golkent.portal'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'tr.golkent.portal'
+        minSdk 29
+        targetSdk 34
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        versionCode versionInfo.getProperty('versionCode').toInteger()
+        versionName versionInfo.getProperty('versionName') + '-' + (System.getenv('GITHUB_SHA') ?: 'local').take(8)
+    }
+    signingConfigs {
+        if (releaseSigningReady) {
+            production {
+                storeFile file(signingPath)
+                storePassword signingPassword
+                keyAlias 'golkent'
+                keyPassword signingPassword
+                storeType 'PKCS12'
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (releaseSigningReady) signingConfig signingConfigs.production
+            minifyEnabled false
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:core:1.6.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
