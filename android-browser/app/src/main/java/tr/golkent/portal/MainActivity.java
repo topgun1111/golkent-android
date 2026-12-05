@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private static final int PICK=21, CAMERA=22;
     private static final long MAX_EXPORT=256L*1024*1024;
     private FrameLayout frame;
+    private UpdateUi updateUi;
     private ProgressBar progress;
     private TextView status;
     private final ArrayDeque<WebView> pages=new ArrayDeque<>();
@@ -40,6 +41,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        updateUi=new UpdateUi(this);
         getWindow().setStatusBarColor(Color.rgb(23,58,89));
         getWindow().setNavigationBarColor(Color.rgb(23,58,89));
         try(InputStream in=getAssets().open("bridge.js")) {
@@ -84,6 +86,7 @@ public class MainActivity extends Activity {
     }
     private void menu(View anchor){
         PopupMenu p=new PopupMenu(this,anchor);
+        p.getMenu().add("Güncellemeleri kontrol et").setOnMenuItemClickListener(i->{updateUi.open();return true;});
         p.getMenu().add("Tarayıcıda aç").setOnMenuItemClickListener(i->{external(Uri.parse(current().getUrl()==null?HOME:current().getUrl()));return true;});
         p.getMenu().add("Bağlantıyı paylaş").setOnMenuItemClickListener(i->{String url=current().getUrl(); if(url!=null){Intent s=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,url);startActivity(Intent.createChooser(s,"Paylaş"));}return true;});
         p.getMenu().add("Yazdır / PDF").setOnMenuItemClickListener(i->{print(current());return true;});
@@ -105,7 +108,7 @@ public class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(current()!=null)current().saveState(out);}
     @Override protected void onPause(){super.onPause();for(WebView w:pages)w.onPause();CookieManager.getInstance().flush();}
     @Override protected void onResume(){super.onResume();for(WebView w:pages)w.onResume();}
-    @Override protected void onDestroy(){if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}if(camera!=null){camera.deny();camera=null;}abortExport();for(WebView w:pages){frame.removeView(w);w.destroy();}pages.clear();super.onDestroy();}
+    @Override protected void onDestroy(){if(updateUi!=null)updateUi.close();if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}if(camera!=null){camera.deny();camera=null;}abortExport();for(WebView w:pages){frame.removeView(w);w.destroy();}pages.clear();super.onDestroy();}
 
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private WebView makeWebView(){

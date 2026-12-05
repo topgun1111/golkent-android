@@ -18,7 +18,7 @@ jobs:
   build:
     if: github.repository == 'topgun1111/golkent-android' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,12 +40,20 @@ jobs:
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
           gradle --no-daemon :app:assembleDebug :app:lintDebug
-      - name: Enable KVM acceleration
+      - name: Test update patch generator
+        run: python3 android-browser/tools/test_update.py
+      - name: Configure emulator acceleration
+        id: accel
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
+          if [ -c /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+          fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'options=-accel on' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::KVM unavailable; emulator must pass using software acceleration.'
+            echo 'options=-accel off' >> "$GITHUB_OUTPUT"
+          fi
       - name: Run Android emulator instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -54,7 +62,8 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-boot-timeout: 1800
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none ${{ steps.accel.outputs.options }}
           script: bash android-browser/tools/emulator-test.sh
       - name: Print emulator test summary
         if: always()
@@ -80,4 +89,5 @@ jobs:
           printf '%s' "$GOLKENT_KEYSTORE_BASE64" | base64 --decode > "$GOLKENT_KEYSTORE_PATH"
           gradle --no-daemon :app:assembleRelease :app:lintRelease
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-          echo "Signed candidate compiled and signature verified; no production publication."
+          python3 tools/make_update.py app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/golkent-candidate" "$(sed -n 's/^versionName=//p' version.properties)-${GITHUB_SHA:0:8}" "$(sed -n 's/^versionCode=//p' version.properties)"
+          echo "Signed candidate and update manifest prepared; no production publication."
