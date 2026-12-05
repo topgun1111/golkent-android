@@ -8,7 +8,7 @@ import java.util.Set;
 /** Restore only known GET landing pages. Never persist query strings, tokens or POST bodies. */
 final class SessionState {
     private static final String HOME="https://golkent.gamer.gd/portal.php";
-    private static final Set<String> PATHS=Set.of("/portal.php","/index.php","/homework.php","/dosyalar.php","/galeri.php","/coloring.php","/olcek.php","/sozlu_notlari.php","/disiplin.php","/panel.php","/drive.php","/chat/index.php","/ev_dosyalari.php","/repo.php","/repo_coloring.php");
+    private static final Set<String> PATHS=new java.util.HashSet<>(java.util.Arrays.asList("/portal.php","/index.php","/homework.php","/dosyalar.php","/galeri.php","/coloring.php","/olcek.php","/sozlu_notlari.php","/disiplin.php","/panel.php","/drive.php","/chat/index.php","/ev_dosyalari.php","/repo.php","/repo_coloring.php"));
     private final SharedPreferences prefs;
     record Page(String url,int x,int y){}
     SessionState(Context context){prefs=context.getSharedPreferences("portal_navigation",Context.MODE_PRIVATE);}
