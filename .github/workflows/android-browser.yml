@@ -1,7 +1,7 @@
 name: Golkent Android build and emulator tests
 on:
   push:
-    branches: [main]
+    branches: [main, parts-04-07]
     paths: ['android-browser/**', '.github/workflows/android-browser.yml']
   workflow_dispatch:
     inputs:
@@ -12,11 +12,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: golkent-android-test
+  group: golkent-android-test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   build:
-    if: github.repository == 'topgun1111/golkent-android' && github.ref == 'refs/heads/main'
+    if: github.repository == 'topgun1111/golkent-android' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/parts-04-07')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -75,7 +75,7 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android-browser/app/build/outputs/apk/debug/app-debug.apk
       - name: Build permanently signed candidate
-        if: github.event_name == 'workflow_dispatch' && inputs.signed_candidate
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.signed_candidate
         working-directory: android-browser
         env:
           GOLKENT_KEYSTORE_BASE64: ${{ secrets.GOLKENT_KEYSTORE_BASE64 }}

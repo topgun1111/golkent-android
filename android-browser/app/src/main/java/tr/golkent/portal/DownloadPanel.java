@@ -41,6 +41,7 @@ final class DownloadPanel {
     private void render(){
         list.removeAllViews();boolean any=false;BlobDownloads.State blob=blobs.state();
         if(blob!=null){any=true;long sec=Math.max(1,(SystemClock.elapsedRealtime()-blob.started())/1000);row(blob.name(),detail(blob.done(),blob.total(),blob.done()/sec),blob.done(),blob.total(),()->blobs.cancel(null));}
+        if(blob==null&&blobs.lastResult()!=null){any=true;row(blobs.lastResult(),"Web dosyası",0,0,null);}
         for(long id:ids())try(Cursor c=manager.query(new DownloadManager.Query().setFilterById(id))){
             if(c==null||!c.moveToFirst())continue;any=true;
             int status=c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));

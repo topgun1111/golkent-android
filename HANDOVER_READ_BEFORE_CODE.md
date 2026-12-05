@@ -26,10 +26,10 @@ Last checked: 2026-12-05. Continue in Work mode from this document and the curre
 | 01 | Incomplete: configuration prepared | Permanent signing and versioning. Complete signing setup securely, verify certificate and installation path. |
 | 02 | Complete | Separate public Android repo; private website unchanged. |
 | 03 | In progress | Partial update client, UI, patch generator implemented; unit tests pass. Finish release producer, verify exact-source patches, full fallback and installation end-to-end. |
-| 04 | Next feature after signing/release foundation | Preserve current page, login, scroll, history through folding, backgrounding and process recreation. Avoid restoring sensitive token URLs to logs or external storage; don't promise recovery of unsaved website forms after process death. |
-| 05 | Pending | Browser navigation/popups, zoom, full-screen video, external links and JS dialogs; preserve site behavior. |
-| 06 | Pending | Robust normal and blob download management; progress, speed, ETA, cancel, failures and safe cleanup. |
-| 07 | Pending | File/multi-file/folder picker, camera capture and gallery; test actual upload compatibility. |
+| 04 | Implemented on parts-04-07; CI pending | Preserve current page, login, scroll, history through folding, backgrounding and process recreation. Avoid restoring sensitive token URLs to logs or external storage; don't promise recovery of unsaved website forms after process death. |
+| 05 | Implemented on parts-04-07; CI pending | Browser navigation/popups, zoom, full-screen video, external links and JS dialogs; preserve site behavior. |
+| 06 | Implemented on parts-04-07; CI pending | Robust normal and blob download management; progress, speed, ETA, cancel, failures and safe cleanup. |
+| 07 | Implemented on parts-04-07; CI pending | File/multi-file/folder picker, camera capture and gallery; test actual upload compatibility. |
 | 08 | Pending | Android printing/PDF, clipboard, sharing, open downloaded files and notifications. |
 | 09 | Pending | Connection changes, safe retries and network recovery; never automatically replay unsafe form submissions. |
 | 10 | Pending | Compact Lumen-style UI, theme handling, responsive/foldable layouts. |
@@ -78,3 +78,14 @@ All paths below relative to repository root:
 ### Suggested Work-mode prompt
 
 Continue topgun1111/golkent-android. Read HANDOVER_READ_BEFORE_CODE.md first, verify current CI and repository state, then continue Parts 01–12 sequentially as documented. Reuse existing code, resolve permanent signing safely, preserve the working APK and private website, test all changes, commit checkpoints, update the handover, and report verified results. Do not publish a production APK before the signing and runtime gates pass.
+
+## Parts 04–07 branch checkpoint
+
+Branch: parts-04-07. Do not merge until the branch's Android build, lint and emulator tests pass. Production signing/publication is still disabled.
+
+- 04: SessionState stores only allowlisted HTTPS page paths without query or fragment and scroll offsets in private preferences; in-process WebView survives background/fold. Process-death restore reloads safe page with cookies and best-effort scroll. It does not replay POST or retain complete back stack or unsaved form contents after process death.
+- 05: forward navigation, persistent text zoom (80–150%), fullscreen custom view and Back handling, renderer crash recovery. Default WebView dialogs remain; external-link and popup rules unchanged. Physical media/zoom/renderer crash checks remain.
+- 06: BlobDownloads serializes MediaStore writes off UI thread; pending URI marker permits interrupted export cleanup on next start. DownloadPanel shows size/progress/speed/ETA, DownloadManager status/error code, cancel, recent normal transfers and last blob result. Normal transfers continue in Android DownloadManager. JS-generated downloads still require the page/process to remain alive; one at a time, 256 MiB limit; navigation cancels. Do not claim persistent/resumable blobs.
+- 07: UploadPicker uses system document picker, MIME normalization, multi-select, camera capture with narrow FileProvider cache path, read-grant validation and callback ownership. FolderUpload uses SAF tree chooser, bounded background enumeration and reads, trusted-origin scoped messages and JS DataTransfer with relative paths. Folder limits: 256 files, 50 MiB/file, 128 MiB total, depth 16; unknown size rejected. Real provider/camera/website upload flows and memory behavior on low-RAM phones need physical checks.
+- New emulator tests: safe session storage, MIME normalization, fullscreen/Back and background retention, actual bridge folder File reconstruction using mocked picker replies, existing byte-for-byte blob export and external origin isolation. The folder bridge test does not exercise Android SAF UI/provider or server uploads.
+- Next after verification: Parts 08–12, plus unresolved permanent signing and release producer (Parts 01/03). Recheck Actions and update statuses before continuing. Preserve the old APK. No private website or FTP changes.

@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 final class BlobDownloads {
     private final Context context;
     private final SharedPreferences prefs;
-    private final ExecutorService io=Executors.newSingleThreadExecutor();
+    private static final ExecutorService io=Executors.newSingleThreadExecutor();
     private final Handler ui=new Handler(Looper.getMainLooper());
     private Object owner;
     private Uri uri;
@@ -18,6 +18,7 @@ final class BlobDownloads {
     private long total,done,started;
     private String name;
     private volatile State state;
+    private volatile String lastResult;
     record State(String name,long total,long done,long started){}
     interface Reply {void send(JSONObject result);}
     BlobDownloads(Context c){
@@ -34,6 +35,7 @@ final class BlobDownloads {
         });
     }
     State state(){return state;}
+    String lastResult(){return lastResult;}
     void execute(Object source,JSONObject req,Reply reply){
         io.execute(()->{
             JSONObject result=new JSONObject();
@@ -42,7 +44,7 @@ final class BlobDownloads {
                     case "begin":
                         if(owner!=null)throw new IOException("Başka bir indirme sürüyor");
                         total=req.getLong("size");if(total<0||total>256L*1024*1024)throw new IOException("Dosya 256 MB sınırını aşıyor");
-                        owner=source;done=0;started=SystemClock.elapsedRealtime();name=FileNames.safe(req.optString("name","dosya"));
+                        owner=source;lastResult=null;done=0;started=SystemClock.elapsedRealtime();name=FileNames.safe(req.optString("name","dosya"));
                         String mime=req.optString("mime","application/octet-stream");
                         if(!mime.matches("[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+"))mime="application/octet-stream";
                         ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,name);cv.put(MediaStore.Downloads.MIME_TYPE,mime);
@@ -61,13 +63,13 @@ final class BlobDownloads {
                         require(source);if(done!=total)throw new IOException("Eksik dosya");
                         stream.close();stream=null;ContentValues complete=new ContentValues();complete.put(MediaStore.Downloads.IS_PENDING,0);
                         if(context.getContentResolver().update(uri,complete,null,null)!=1)throw new IOException("Dosya tamamlanamadı");
-                        uri=null;String finished=name;clear();ui.post(()->android.widget.Toast.makeText(context,"İndirildi: "+finished,android.widget.Toast.LENGTH_LONG).show());break;
-                    case "abort":if(owner==source)abort();break;
+                        uri=null;String finished=name;lastResult=finished+" — Tamamlandı";clear();ui.post(()->android.widget.Toast.makeText(context,"İndirildi: "+finished,android.widget.Toast.LENGTH_LONG).show());break;
+                    case "abort":if(owner==source){lastResult=name+" — İptal edildi";abort();}break;
                     default:throw new IOException("Bilinmeyen işlem");
                 }
                 result.put("ok",true);
             }catch(Exception e){
-                if(owner==source)abort();
+                if(owner==source){lastResult=name+" — Başarısız";abort();}
                 try{result.put("ok",false);result.put("error",e.getMessage()==null?"İndirme başarısız":e.getMessage());}catch(Exception ignored){}
             }
             try{result.put("id",req.optString("id"));}catch(Exception ignored){}
@@ -76,8 +78,8 @@ final class BlobDownloads {
     }
     private void require(Object source)throws IOException{if(owner!=source||stream==null)throw new IOException("İndirme iptal edildi veya açık değil");}
     private void publish(){state=new State(name,total,done,started);}
-    void cancel(Object source){if(!io.isShutdown())io.execute(()->{if(source==null||source==owner)abort();});}
-    void close(){cancel(null);io.shutdown();}
+    void cancel(Object source){io.execute(()->{if(owner!=null&&(source==null||source==owner)){lastResult=name+" — İptal edildi";abort();}});}
+    void close(){cancel(null);}
     private void abort(){
         if(stream!=null)try{stream.close();}catch(IOException ignored){}
         stream=null;

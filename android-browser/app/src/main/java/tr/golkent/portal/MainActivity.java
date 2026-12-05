@@ -217,10 +217,11 @@ public class MainActivity extends Activity {
                 return uploads.choose(v,cb,params);
             }
             @Override public void onPermissionRequest(PermissionRequest r){runOnUiThread(()->{
-                if(!trusted(r.getOrigin())||!trusted(w.getUrl())||!Arrays.asList(r.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)||camera!=null){r.deny();return;}
+                if(w!=current()||!trusted(r.getOrigin())||!trusted(w.getUrl())||!Arrays.asList(r.getResources()).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)||camera!=null){r.deny();return;}
+                String requestedUrl=w.getUrl();
                 new android.app.AlertDialog.Builder(MainActivity.this).setMessage("Gölkent sitesinin kamerayı kullanmasına izin verilsin mi?")
                     .setNegativeButton("Hayır",(d,i)->r.deny()).setOnCancelListener(d->r.deny()).setPositiveButton("İzin ver",(d,i)->{
-                    if(!trusted(w.getUrl())){r.deny();return;}
+                    if(w!=current()||!Objects.equals(requestedUrl,w.getUrl())||camera!=null||!trusted(w.getUrl())){r.deny();return;}
                     if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)r.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
                     else{camera=r;cameraOwner=w;requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA);}
                 }).show();
@@ -228,7 +229,7 @@ public class MainActivity extends Activity {
             @Override public void onPermissionRequestCanceled(PermissionRequest r){if(camera==r){camera=null;cameraOwner=null;}}
         });
         w.setDownloadListener((url,ua,disposition,mime,length)->{
-            if(!trusted(url)){toast("Bu dosya uygulama içinde indirilemiyor; tarayıcıda açın.");return;}
+            if(!trusted(url)||!trusted(w.getUrl())){toast("Bu dosya uygulama içinde indirilemiyor; tarayıcıda açın.");return;}
             try{
                 DownloadManager.Request r=new DownloadManager.Request(Uri.parse(url));String name=FileNames.safe(URLUtil.guessFileName(url,disposition,mime));
                 String cookies=CookieManager.getInstance().getCookie(url);if(cookies!=null&&!cookies.isEmpty())r.addRequestHeader("Cookie",cookies);
@@ -238,7 +239,7 @@ public class MainActivity extends Activity {
                 r.setTitle(name).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                   .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name);
                 long id=((DownloadManager)getSystemService(DOWNLOAD_SERVICE)).enqueue(r);downloads.register(id);toast("İndirme başladı: "+name);
-            }catch(Exception e){toast("İndirme başlatılamadı: "+e.getMessage());}
+            }catch(Exception e){toast("İndirme başlatılamadı. Bağlantıyı ve dosya adını kontrol edin.");}
         });
         return w;
     }
@@ -267,6 +268,7 @@ public class MainActivity extends Activity {
             JSONObject m=new JSONObject(json);id=m.getString("id");String action=m.getString("action");
             switch(action){
                 case "folderChoose": case "folderRead": case "folderEnd":
+                    if(w!=current())throw new IOException("Etkin sayfa gerekli");
                     folders.handle(w,m,response->{try{reply.postMessage(response.toString());}catch(Exception ignored){}});return;
                 case "begin": case "chunk": case "finish": case "abort":
                     blobs.execute(w,m,response->{try{reply.postMessage(response.toString());}catch(Exception ignored){}});return;
