@@ -25,6 +25,12 @@ public class MainActivity extends Activity {
     private static final int PICK=21, CAMERA=22;
     private static final long MAX_EXPORT=256L*1024*1024;
     private FrameLayout frame;
+    private LinearLayout browserRoot;
+    private View fullScreen;
+    private WebChromeClient.CustomViewCallback fullScreenCallback;
+    private SessionState sessions;
+    private String restoringUrl;
+    private int restoringX, restoringY;
     private UpdateUi updateUi;
     private ProgressBar progress;
     private TextView status;
@@ -42,6 +48,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         updateUi=new UpdateUi(this);
+        sessions=new SessionState(this);
         getWindow().setStatusBarColor(Color.rgb(23,58,89));
         getWindow().setNavigationBarColor(Color.rgb(23,58,89));
         try(InputStream in=getAssets().open("bridge.js")) {
@@ -49,7 +56,7 @@ public class MainActivity extends Activity {
             byte[] b=new byte[4096]; int n; while((n=in.read(b))!=-1) out.write(b,0,n);
             bridgeScript=out.toString("UTF-8");
         } catch(IOException e){ bridgeScript=""; }
-        LinearLayout root=new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout root=new LinearLayout(this); browserRoot=root; root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
         LinearLayout bar=new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackgroundColor(Color.rgb(23,58,89)); bar.setPadding(dp(4),0,dp(4),0);
@@ -66,7 +73,13 @@ public class MainActivity extends Activity {
         frame=new FrameLayout(this); root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         WebView w=makeWebView(); show(w);
-        if(saved==null || w.restoreState(saved)==null) w.loadUrl(HOME);
+        SessionState.Page page=sessions.read();
+        restoringUrl=page.url(); restoringX=page.x(); restoringY=page.y();
+        if(saved!=null){
+            String candidate=saved.getString("portal.safe.url");
+            if(SessionState.safe(candidate)){restoringUrl=candidate;restoringX=saved.getInt("portal.scroll.x");restoringY=saved.getInt("portal.scroll.y");}
+        }
+        w.loadUrl(restoringUrl==null?HOME:restoringUrl);
     }
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     private void addButton(LinearLayout bar,String text,String desc,View.OnClickListener click){
@@ -86,12 +99,47 @@ public class MainActivity extends Activity {
     }
     private void menu(View anchor){
         PopupMenu p=new PopupMenu(this,anchor);
+        p.getMenu().add("İleri").setEnabled(current().canGoForward()).setOnMenuItemClickListener(i->{current().goForward();return true;});
+        p.getMenu().add("Metin boyutu").setOnMenuItemClickListener(i->{chooseTextZoom();return true;});
         p.getMenu().add("Güncellemeleri kontrol et").setOnMenuItemClickListener(i->{updateUi.open();return true;});
         p.getMenu().add("Tarayıcıda aç").setOnMenuItemClickListener(i->{external(Uri.parse(current().getUrl()==null?HOME:current().getUrl()));return true;});
         p.getMenu().add("Bağlantıyı paylaş").setOnMenuItemClickListener(i->{String url=current().getUrl(); if(url!=null){Intent s=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,url);startActivity(Intent.createChooser(s,"Paylaş"));}return true;});
         p.getMenu().add("Yazdır / PDF").setOnMenuItemClickListener(i->{print(current());return true;});
         p.getMenu().add("İndirilenler").setOnMenuItemClickListener(i->{try{startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));}catch(Exception e){toast("Dosyalar uygulamasından İndirilenler klasörünü açın");}return true;});
         p.show();
+    }
+    private void chooseTextZoom(){
+        int[] values={80,90,100,110,125,150};
+        String[] labels={"%80","%90","%100","%110","%125","%150"};
+        int selected=2;for(int i=0;i<values.length;i++)if(values[i]==sessions.zoom())selected=i;
+        new android.app.AlertDialog.Builder(this).setTitle("Metin boyutu").setSingleChoiceItems(labels,selected,(d,i)->{
+            sessions.setZoom(values[i]);for(WebView w:pages)w.getSettings().setTextZoom(values[i]);d.dismiss();
+        }).setNegativeButton("Kapat",null).show();
+    }
+    private void showFullScreen(View v,WebChromeClient.CustomViewCallback callback){
+        if(fullScreen!=null){callback.onCustomViewHidden();return;}
+        fullScreen=v;fullScreenCallback=callback;
+        frame.addView(v,new FrameLayout.LayoutParams(-1,-1));v.setBackgroundColor(Color.BLACK);
+        browserRoot.getChildAt(0).setVisibility(View.GONE);progress.setVisibility(View.GONE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+    private void hideFullScreen(){
+        if(fullScreen==null)return;
+        frame.removeView(fullScreen);fullScreen=null;
+        browserRoot.getChildAt(0).setVisibility(View.VISIBLE);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        WebChromeClient.CustomViewCallback cb=fullScreenCallback;fullScreenCallback=null;if(cb!=null)cb.onCustomViewHidden();
+    }
+    private void rememberPage(){
+        WebView w=current();if(w!=null)sessions.save(w.getUrl(),w.getScrollX(),w.getScrollY());
+    }
+    private void restoreScroll(WebView w,String url){
+        if(w!=current()||restoringUrl==null)return;
+        String target=restoringUrl;int x=restoringX,y=restoringY;restoringUrl=null;
+        if(!target.equals(url))return;
+        w.postDelayed(()->{if(w==current()&&target.equals(w.getUrl()))w.scrollTo(x,y);},300);
     }
     private void show(WebView w){
         if(current()!=null)current().setVisibility(View.GONE);
@@ -100,15 +148,16 @@ public class MainActivity extends Activity {
     private void close(WebView w){
         if(w==null||pages.size()<=1)return;
         if(pendingOwner==w)abortExport();
+        if(w==current())hideFullScreen();
         pages.remove(w);frame.removeView(w);w.destroy();
         if(current()!=null){current().setVisibility(View.VISIBLE);status.setText(current().getTitle());}
     }
-    private void goBack(){WebView w=current(); if(w.canGoBack())w.goBack();else if(pages.size()>1)close(w);else new android.app.AlertDialog.Builder(this).setMessage("Uygulamadan çıkılsın mı?").setNegativeButton("Hayır",null).setPositiveButton("Evet",(d,i)->finish()).show();}
+    private void goBack(){if(fullScreen!=null){hideFullScreen();return;}WebView w=current();if(w==null)return; if(w.canGoBack())w.goBack();else if(pages.size()>1)close(w);else new android.app.AlertDialog.Builder(this).setMessage("Uygulamadan çıkılsın mı?").setNegativeButton("Hayır",null).setPositiveButton("Evet",(d,i)->finish()).show();}
     @Override public void onBackPressed(){goBack();}
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(current()!=null)current().saveState(out);}
-    @Override protected void onPause(){super.onPause();for(WebView w:pages)w.onPause();CookieManager.getInstance().flush();}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);WebView w=current();if(w!=null&&SessionState.safe(w.getUrl())){out.putString("portal.safe.url",w.getUrl());out.putInt("portal.scroll.x",w.getScrollX());out.putInt("portal.scroll.y",w.getScrollY());}rememberPage();}
+    @Override protected void onPause(){super.onPause();rememberPage();for(WebView w:pages)w.onPause();CookieManager.getInstance().flush();}
     @Override protected void onResume(){super.onResume();for(WebView w:pages)w.onResume();}
-    @Override protected void onDestroy(){if(updateUi!=null)updateUi.close();if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}if(camera!=null){camera.deny();camera=null;}abortExport();for(WebView w:pages){frame.removeView(w);w.destroy();}pages.clear();super.onDestroy();}
+    @Override protected void onDestroy(){hideFullScreen();if(updateUi!=null)updateUi.close();if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}if(camera!=null){camera.deny();camera=null;}abortExport();for(WebView w:pages){frame.removeView(w);w.destroy();}pages.clear();super.onDestroy();}
 
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private WebView makeWebView(){
@@ -116,7 +165,7 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);s.setDomStorageEnabled(true);s.setSupportMultipleWindows(true);
         s.setJavaScriptCanOpenWindowsAutomatically(false);s.setAllowFileAccess(false);s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setMediaPlaybackRequiresUserGesture(true);
-        s.setSupportZoom(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);
+        s.setSupportZoom(true);s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);s.setTextZoom(sessions.zoom());
         s.setUseWideViewPort(true);s.setLoadWithOverviewMode(true);s.setSafeBrowsingEnabled(true);
         CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(w,false);
         if(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){
@@ -137,14 +186,25 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){if(v==current())progress.setVisibility(View.VISIBLE);if(pendingOwner==v)abortExport();}
             @Override public void onPageFinished(WebView v,String url){
                 if(trusted(url)&&!documentStart&&!bridgeScript.isEmpty())v.evaluateJavascript(bridgeScript,null);
-                if(v==current()){status.setText(v.getTitle()==null?"Gölkent":v.getTitle());progress.setVisibility(View.GONE);}
+                if(v==current()){status.setText(v.getTitle()==null?"Gölkent":v.getTitle());progress.setVisibility(View.GONE);restoreScroll(v,url);}
                 CookieManager.getInstance().flush();
             }
             @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())toast("Sayfa yüklenemedi. Bağlantıyı kontrol edip yenileyin.");}
+            @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
+                if(pendingOwner==v)abortExport();
+                boolean active=v==current();if(active)hideFullScreen();
+                pages.remove(v);frame.removeView(v);v.destroy();
+                if(pages.isEmpty()){WebView replacement=makeWebView();show(replacement);SessionState.Page page=sessions.read();restoringUrl=page.url();restoringX=page.x();restoringY=page.y();replacement.loadUrl(page.url());}
+                else if(active){current().setVisibility(View.VISIBLE);status.setText(current().getTitle());}
+                toast("Sayfa işlemi yeniden başlatıldı. Kaydedilmemiş girişleri kontrol edin.");
+                return true;
+            }
             @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel();toast("Güvenli bağlantı doğrulanamadı.");}
         });
         w.setWebChromeClient(new WebChromeClient(){
-            @Override public void onProgressChanged(WebView v,int value){if(v==current()){progress.setProgress(value);progress.setVisibility(value>=100?View.GONE:View.VISIBLE);}}
+            @Override public void onShowCustomView(View view,CustomViewCallback callback){if(w==current()&&trusted(w.getUrl()))showFullScreen(view,callback);else callback.onCustomViewHidden();}
+            @Override public void onHideCustomView(){if(w==current())hideFullScreen();}
+            @Override public void onProgressChanged(WebView v,int value){if(v==current()){progress.setProgress(value);progress.setVisibility(value>=100||fullScreen!=null?View.GONE:View.VISIBLE);}}
             @Override public void onReceivedTitle(WebView v,String title){if(v==current())status.setText(title);}
             @Override public boolean onCreateWindow(WebView parent,boolean dialog,boolean gesture,Message result){
                 if(!gesture||!trusted(parent.getUrl())||pages.size()>=5)return false;
