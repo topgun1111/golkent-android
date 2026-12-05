@@ -24,7 +24,7 @@ final class DownloadPanel {
     private void save(List<Long> ids){StringBuilder s=new StringBuilder();for(long id:ids)s.append(id).append(',');prefs.edit().putString("ids",s.toString()).apply();}
     void show(){
         if(dialog!=null&&dialog.isShowing())return;
-        ScrollView scroll=new ScrollView(activity);list=new LinearLayout(activity);list.setOrientation(1);
+        ScrollView scroll=new ScrollView(activity);list=new LinearLayout(activity);list.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*activity.getResources().getDisplayMetrics().density);list.setPadding(pad,pad,pad,pad);scroll.addView(list);
         dialog=new AlertDialog.Builder(activity).setTitle("İndirme yöneticisi").setView(scroll).setNegativeButton("Kapat",null)
             .setNeutralButton("Sistem indirilenleri",(d,i)->{try{activity.startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));}catch(Exception ignored){}}).create();
