@@ -7,3 +7,5 @@ Android client for https://golkent.gamer.gd. The website remains the live source
 - Permanent signing configuration is prepared; production publication is disabled until signing and release checks are verified.
 
 See [the Android project documentation](android-browser/README.md) for build, testing, signing and migration details.
+
+**Continuing development in Work mode?** Read [HANDOVER_READ_BEFORE_CODE.md](HANDOVER_READ_BEFORE_CODE.md) first.
