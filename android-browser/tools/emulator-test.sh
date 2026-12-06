@@ -9,7 +9,9 @@ trap 'rc=$?; if [ "$rc" -ne 0 ]; then adb logcat -d -s AndroidRuntime:E chromium
 gradle --no-daemon :app:connectedDebugAndroidTest --stacktrace
 
 if [[ -n "${GOLKENT_CANDIDATE:-}" ]]; then
-  adb uninstall tr.golkent.portal
+  if adb shell pm path tr.golkent.portal | grep -q '^package:'; then
+    adb uninstall tr.golkent.portal
+  fi
   previous=$(find "$GOLKENT_CANDIDATE/verified-bases" -maxdepth 1 -name '*.apk' -printf '%f\n' | sort -nr | head -n 1)
   if [[ -n "$previous" ]]; then
     adb install "$GOLKENT_CANDIDATE/verified-bases/$previous"
