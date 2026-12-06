@@ -4,7 +4,7 @@ Android client for https://golkent.gamer.gd. The website remains the live source
 
 - Android 10 or newer; package `tr.golkent.portal`.
 - Android 15 emulator tests run in GitHub Actions before any future APK publication.
-- Permanent signing configuration is prepared; production publication is disabled until signing and release checks are verified.
+- Stable publication requires a permanent signing key, passing Android checks, and an explicit dispatch by the repository owner.
 
 See [the Android project documentation](android-browser/README.md) for build, testing, signing and migration details.
 

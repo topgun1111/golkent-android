@@ -1,0 +1,10 @@
+<resources>
+    <color name="browser_chrome">#173A59</color>
+    <color name="browser_surface">#FFFFFF</color>
+    <color name="browser_notice">#E7F0F8</color>
+    <color name="browser_notice_text">#173A59</color>
+    <style name="BrowserTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#245E8B</item>
+        <item name="android:windowBackground">@color/browser_surface</item>
+    </style>
+</resources>

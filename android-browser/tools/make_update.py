@@ -2,6 +2,7 @@
 """Build direct-to-latest APK patches and the release update manifest."""
 import argparse
 import gzip
+import io
 import hashlib
 import struct
 from pathlib import Path
@@ -50,6 +51,36 @@ def make_patch(source, target):
     return gzip.compress(recipe, mtime=0)
 
 
+def apply_patch(source, patch, expected_size):
+    with gzip.GzipFile(fileobj=io.BytesIO(patch), mode="rb") as recipe:
+        def integer():
+            data = recipe.read(4)
+            if len(data) != 4:
+                raise ValueError("Incomplete patch operation")
+            return struct.unpack(">i", data)[0]
+
+        if recipe.read(4) != b"CRP1" or integer() != expected_size:
+            raise ValueError("Patch header mismatch")
+        output = bytearray()
+        while len(output) < expected_size:
+            length = integer()
+            if length == 0 or abs(length) > expected_size - len(output):
+                raise ValueError("Invalid patch operation")
+            if length > 0:
+                offset = integer()
+                if offset < 0 or offset + length > len(source):
+                    raise ValueError("Invalid patch source range")
+                output.extend(source[offset:offset + length])
+            else:
+                literal = recipe.read(-length)
+                if len(literal) != -length:
+                    raise ValueError("Truncated literal")
+                output.extend(literal)
+        if recipe.read(1):
+            raise ValueError("Trailing patch data")
+        return bytes(output)
+
+
 def asset(name, data):
     return {"name": name, "size": len(data), "sha256": sha(data)}
 
@@ -73,15 +104,21 @@ def main():
     apk = asset("Golkent.apk", target)
     (args.output / apk["name"]).write_bytes(target)
     patches = []
+    seen = set()
     for base in args.bases:
         code, path = base.split(":", 1)
         code = int(code)
         if not 0 < code < args.version_code:
             raise ValueError(f"Base code {code} must be older than target code {args.version_code}")
+        if code in seen:
+            raise ValueError(f"Duplicate base code {code}")
+        seen.add(code)
         source = read_apk(Path(path))
         patch = make_patch(source, target)
         if len(patch) >= len(target) * 0.90:
             continue
+        if apply_patch(source, patch, len(target)) != target:
+            raise ValueError(f"Patch verification failed for base code {code}")
         name = f"Golkent-{code}-to-{args.version_code}.crp"
         (args.output / name).write_bytes(patch)
         patches.append({**asset(name, patch), "fromVersionCode": code, "fromSha256": sha(source)})
