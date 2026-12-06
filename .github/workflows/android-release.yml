@@ -1,0 +1,22 @@
+name: Publish Golkent Android stable release
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type PUBLISH to sign, test and publish a stable APK'
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.confirmation == 'PUBLISH'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/android-checks.yml
+    with:
+      signed_candidate: true
+      publish: true
+    secrets:
+      GOLKENT_KEYSTORE_BASE64: ${{ secrets.GOLKENT_KEYSTORE_BASE64 }}
+      GOLKENT_KEYSTORE_PASSWORD: ${{ secrets.GOLKENT_KEYSTORE_PASSWORD }}

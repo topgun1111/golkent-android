@@ -2,92 +2,21 @@ name: Golkent Android build and emulator tests
 on:
   push:
     branches: [main, parts-04-07, complete-android]
-    paths: ['android-browser/**', '.github/workflows/android-browser.yml']
+    paths: ['android-browser/**', '.github/workflows/android-browser.yml', '.github/workflows/android-checks.yml']
   workflow_dispatch:
     inputs:
       signed_candidate:
-        description: 'Build a permanently signed test candidate (not a production release)'
+        description: 'Build and test a permanently signed candidate'
         type: boolean
         default: false
 permissions:
   contents: read
-concurrency:
-  group: golkent-android-test-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  build:
-    if: github.repository == 'topgun1111/golkent-android' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/parts-04-07' || github.ref == 'refs/heads/complete-android')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: android-browser
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-          cache-read-only: false
-      - name: Build and lint
-        working-directory: android-browser
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-          gradle --no-daemon :app:assembleDebug :app:lintDebug
-      - name: Test update patch generator
-        run: python3 android-browser/tools/test_update.py
-      - name: Build permanently signed candidate
-        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.signed_candidate
-        working-directory: android-browser
-        env:
-          GOLKENT_KEYSTORE_BASE64: ${{ secrets.GOLKENT_KEYSTORE_BASE64 }}
-          GOLKENT_KEYSTORE_PASSWORD: ${{ secrets.GOLKENT_KEYSTORE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$GOLKENT_KEYSTORE_BASE64" && test -n "$GOLKENT_KEYSTORE_PASSWORD" || { echo "::error::Configure permanent signing secrets first"; exit 1; }
-          umask 077
-          export GOLKENT_KEYSTORE_PATH="$RUNNER_TEMP/golkent-release.p12"
-          trap 'rm -f "$GOLKENT_KEYSTORE_PATH"' EXIT
-          printf '%s' "$GOLKENT_KEYSTORE_BASE64" | base64 --decode > "$GOLKENT_KEYSTORE_PATH"
-          gradle --no-daemon :app:assembleRelease :app:lintRelease
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-          python3 tools/prepare_release.py app/build/outputs/apk/release/app-release.apk "$ANDROID_HOME/build-tools/35.0.0" "$RUNNER_TEMP/golkent-candidate" "$(sed -n 's/^versionName=//p' version.properties)-${GITHUB_SHA:0:8}" "$(sed -n 's/^versionCode=//p' version.properties)"
-          echo "GOLKENT_CANDIDATE=$RUNNER_TEMP/golkent-candidate" >> "$GITHUB_ENV"
-      - name: Configure emulator acceleration
-        id: accel
-        run: |
-          if [ -c /dev/kvm ]; then
-            sudo chmod 666 /dev/kvm
-          fi
-          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
-            echo 'options=-accel on' >> "$GITHUB_OUTPUT"
-          else
-            echo '::warning::KVM unavailable; emulator must pass using software acceleration.'
-            echo 'options=-accel off' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Run Android emulator instrumentation tests
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          emulator-boot-timeout: 1800
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none ${{ steps.accel.outputs.options }}
-          script: bash android-browser/tools/emulator-test.sh
-      - name: Print emulator test summary
-        if: always()
-        run: |
-          if [ -d android-browser/app/build/outputs/androidTest-results ]; then
-            python3 android-browser/tools/summarize-tests.py
-          fi
-      - name: Verify debug APK
-        run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android-browser/app/build/outputs/apk/debug/app-debug.apk
+  checks:
+    if: github.event_name != 'workflow_dispatch' || !inputs.signed_candidate || github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/android-checks.yml
+    with:
+      signed_candidate: ${{ github.event_name == 'workflow_dispatch' && inputs.signed_candidate }}
+    secrets:
+      GOLKENT_KEYSTORE_BASE64: ${{ secrets.GOLKENT_KEYSTORE_BASE64 }}
+      GOLKENT_KEYSTORE_PASSWORD: ${{ secrets.GOLKENT_KEYSTORE_PASSWORD }}
