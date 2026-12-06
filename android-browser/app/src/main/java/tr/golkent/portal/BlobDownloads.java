@@ -19,6 +19,7 @@ final class BlobDownloads {
     private String name;
     private volatile State state;
     private volatile String lastResult;
+    private volatile Uri completedUri;
     record State(String name,long total,long done,long started){}
     interface Reply {void send(JSONObject result);}
     BlobDownloads(Context c){
@@ -36,6 +37,7 @@ final class BlobDownloads {
     }
     State state(){return state;}
     String lastResult(){return lastResult;}
+    Uri completedUri(){return completedUri;}
     void execute(Object source,JSONObject req,Reply reply){
         io.execute(()->{
             JSONObject result=new JSONObject();
@@ -44,7 +46,7 @@ final class BlobDownloads {
                     case "begin":
                         if(owner!=null)throw new IOException("Başka bir indirme sürüyor");
                         total=req.getLong("size");if(total<0||total>256L*1024*1024)throw new IOException("Dosya 256 MB sınırını aşıyor");
-                        owner=source;lastResult=null;done=0;started=SystemClock.elapsedRealtime();name=FileNames.safe(req.optString("name","dosya"));
+                        owner=source;lastResult=null;completedUri=null;done=0;started=SystemClock.elapsedRealtime();name=FileNames.safe(req.optString("name","dosya"));
                         String mime=req.optString("mime","application/octet-stream");
                         if(!mime.matches("[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+"))mime="application/octet-stream";
                         ContentValues cv=new ContentValues();cv.put(MediaStore.Downloads.DISPLAY_NAME,name);cv.put(MediaStore.Downloads.MIME_TYPE,mime);
@@ -63,7 +65,7 @@ final class BlobDownloads {
                         require(source);if(done!=total)throw new IOException("Eksik dosya");
                         stream.close();stream=null;ContentValues complete=new ContentValues();complete.put(MediaStore.Downloads.IS_PENDING,0);
                         if(context.getContentResolver().update(uri,complete,null,null)!=1)throw new IOException("Dosya tamamlanamadı");
-                        uri=null;String finished=name;lastResult=finished+" — Tamamlandı";clear();ui.post(()->android.widget.Toast.makeText(context,"İndirildi: "+finished,android.widget.Toast.LENGTH_LONG).show());break;
+                        completedUri=uri;uri=null;String finished=name;lastResult=finished+" — Tamamlandı";clear();ui.post(()->android.widget.Toast.makeText(context,"İndirildi: "+finished,android.widget.Toast.LENGTH_LONG).show());break;
                     case "abort":if(owner==source){lastResult=name+" — İptal edildi";abort();}break;
                     default:throw new IOException("Bilinmeyen işlem");
                 }

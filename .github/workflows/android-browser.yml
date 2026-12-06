@@ -1,7 +1,7 @@
 name: Golkent Android build and emulator tests
 on:
   push:
-    branches: [main, parts-04-07]
+    branches: [main, parts-04-07, complete-android]
     paths: ['android-browser/**', '.github/workflows/android-browser.yml']
   workflow_dispatch:
     inputs:
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    if: github.repository == 'topgun1111/golkent-android' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/parts-04-07')
+    if: github.repository == 'topgun1111/golkent-android' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/parts-04-07' || github.ref == 'refs/heads/complete-android')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

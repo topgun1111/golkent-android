@@ -5,12 +5,12 @@ import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.*;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.os.*;
 import android.print.PrintManager;
-import android.provider.MediaStore;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
@@ -42,6 +42,9 @@ public class MainActivity extends Activity {
     private boolean documentStart;
     private BlobDownloads blobs;
     private DownloadPanel downloads;
+    private TextView connectionNotice;
+    private String pageIssue;
+    private boolean retrySafeGet;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -49,27 +52,35 @@ public class MainActivity extends Activity {
         sessions=new SessionState(this);
         blobs=new BlobDownloads(this);downloads=new DownloadPanel(this,blobs);
         uploads=new UploadPicker(this);folders=new FolderUpload(this);
-        getWindow().setStatusBarColor(Color.rgb(23,58,89));
-        getWindow().setNavigationBarColor(Color.rgb(23,58,89));
+        int chrome = getColor(R.color.browser_chrome);
+        getWindow().setStatusBarColor(chrome);
+        getWindow().setNavigationBarColor(chrome);
         try(InputStream in=getAssets().open("bridge.js")) {
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             byte[] b=new byte[4096]; int n; while((n=in.read(b))!=-1) out.write(b,0,n);
             bridgeScript=out.toString("UTF-8");
         } catch(IOException e){ bridgeScript=""; }
         LinearLayout root=new LinearLayout(this); browserRoot=root; root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(getColor(R.color.browser_surface));
         LinearLayout bar=new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.rgb(23,58,89)); bar.setPadding(dp(4),0,dp(4),0);
+        bar.setBackgroundColor(chrome); bar.setPadding(dp(4),0,dp(4),0);
         addButton(bar,"‹","Geri",v->goBack());
         addButton(bar,"⌂","Ana sayfa",v->current().loadUrl(HOME));
         status=new TextView(this); status.setText("Gölkent"); status.setTextColor(Color.WHITE);
         status.setTextSize(16); status.setSingleLine(true); status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bar.addView(status,new LinearLayout.LayoutParams(0,dp(46),1)); status.setGravity(Gravity.CENTER_VERTICAL);
-        addButton(bar,"↻","Yenile",v->current().reload());
+        addButton(bar,"↻","Yenile",v->refreshPage());
         addButton(bar,"⋮","Diğer",v->menu(v));
         root.addView(bar);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal); progress.setMax(100);
         root.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
+        connectionNotice = new TextView(this);
+        connectionNotice.setTextColor(getColor(R.color.browser_notice_text));
+        connectionNotice.setBackgroundColor(getColor(R.color.browser_notice));
+        connectionNotice.setPadding(dp(12), dp(8), dp(12), dp(8));
+        connectionNotice.setVisibility(View.GONE);
+        connectionNotice.setOnClickListener(v -> refreshPage());
+        root.addView(connectionNotice);
         frame=new FrameLayout(this); root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         WebView w=makeWebView(); show(w);
@@ -85,7 +96,7 @@ public class MainActivity extends Activity {
     private void addButton(LinearLayout bar,String text,String desc,View.OnClickListener click){
         TextView b=new TextView(this); b.setText(text); b.setTextSize(24); b.setTextColor(Color.WHITE);
         b.setGravity(Gravity.CENTER); b.setContentDescription(desc); b.setOnClickListener(click);
-        bar.addView(b,new LinearLayout.LayoutParams(dp(44),dp(48)));
+        bar.addView(b,new LinearLayout.LayoutParams(dp(48),dp(48)));
     }
     private WebView current(){return pages.peekLast();}
     private boolean trusted(Uri u){return u!=null && "https".equalsIgnoreCase(u.getScheme()) && "golkent.gamer.gd".equalsIgnoreCase(u.getHost()) && (u.getPort()==-1||u.getPort()==443) && u.getUserInfo()==null;}
@@ -104,10 +115,80 @@ public class MainActivity extends Activity {
         p.getMenu().add("Güncellemeleri kontrol et").setOnMenuItemClickListener(i->{updateUi.open();return true;});
         p.getMenu().add("Tarayıcıda aç").setOnMenuItemClickListener(i->{external(Uri.parse(current().getUrl()==null?HOME:current().getUrl()));return true;});
         p.getMenu().add("Bağlantıyı paylaş").setOnMenuItemClickListener(i->{String url=current().getUrl(); if(url!=null){Intent s=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,url);startActivity(Intent.createChooser(s,"Paylaş"));}return true;});
+        p.getMenu().add("Bağlantıyı kopyala").setOnMenuItemClickListener(i->{
+            String url = current().getUrl();
+            if (trusted(url)) copyText(url);
+            return true;
+        });
         p.getMenu().add("Yazdır / PDF").setOnMenuItemClickListener(i->{print(current());return true;});
         p.getMenu().add("İndirme yöneticisi").setOnMenuItemClickListener(i->{downloads.show();return true;});
+        p.getMenu().add("Tanılama").setOnMenuItemClickListener(i->{showDiagnostics();return true;});
         p.show();
     }
+    private void copyText(String text) {
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        clipboard.setPrimaryClip(ClipData.newPlainText("Gölkent", text));
+        if (Build.VERSION.SDK_INT < 33) toast("Kopyalandı.");
+    }
+
+    private boolean internetAvailable() {
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        NetworkCapabilities caps = connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    private void refreshPage() {
+        WebView web = current();
+        if (web == null) return;
+        if (!internetAvailable()) {
+            connectionNotice.setText("İnternet bağlantısı yok. Bağlandıktan sonra yeniden dokunun.");
+            connectionNotice.setVisibility(View.VISIBLE);
+            return;
+        }
+        // A failed POST must never be replayed. Retry only an identified safe GET.
+        if (pageIssue != null) {
+            String url = web.getUrl();
+            web.loadUrl(retrySafeGet && SessionState.safe(url) ? url : HOME);
+            return;
+        }
+        web.reload();
+    }
+
+    private void showDiagnostics() {
+        android.content.pm.PackageInfo webView = WebView.getCurrentWebViewPackage();
+        String report;
+        try {
+            report = "Gölkent " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            report = "Gölkent";
+        }
+        report += "\nAndroid API " + Build.VERSION.SDK_INT
+            + "\nWebView " + (webView == null ? "belirlenemedi" : webView.versionName)
+            + "\nİnternet: " + (internetAvailable() ? "ağ var" : "ağ yok")
+            + "\nSayfa: " + (pageIssue == null ? "yükleme hatası yok" : pageIssue);
+        String export = report;
+        new android.app.AlertDialog.Builder(this).setTitle("Tanılama").setMessage(report)
+            .setNegativeButton("Kapat", null)
+            .setNeutralButton("Kopyala", (d, i) -> copyText(export))
+            .setPositiveButton("Paylaş", (d, i) -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, export),
+                "Tanılamayı paylaş"))).show();
+    }
+
+    private void clearPageIssue() {
+        pageIssue = null;
+        retrySafeGet = false;
+        connectionNotice.setVisibility(View.GONE);
+    }
+
+    private void showPageIssue(String issue, boolean retry, String message) {
+        pageIssue = issue;
+        retrySafeGet = retry;
+        connectionNotice.setText(message);
+        connectionNotice.setVisibility(View.VISIBLE);
+        progress.setVisibility(View.GONE);
+    }
+
     private void chooseTextZoom(){
         int[] values={80,90,100,110,125,150};
         String[] labels={"%80","%90","%100","%110","%125","%150"};
@@ -121,6 +202,7 @@ public class MainActivity extends Activity {
         fullScreen=v;fullScreenCallback=callback;
         frame.addView(v,new FrameLayout.LayoutParams(-1,-1));v.setBackgroundColor(Color.BLACK);
         browserRoot.getChildAt(0).setVisibility(View.GONE);progress.setVisibility(View.GONE);
+        connectionNotice.setVisibility(View.GONE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
@@ -128,6 +210,7 @@ public class MainActivity extends Activity {
         if(fullScreen==null)return;
         frame.removeView(fullScreen);fullScreen=null;
         browserRoot.getChildAt(0).setVisibility(View.VISIBLE);
+        if (pageIssue != null) connectionNotice.setVisibility(View.VISIBLE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(0);
         WebChromeClient.CustomViewCallback cb=fullScreenCallback;fullScreenCallback=null;if(cb!=null)cb.onCustomViewHidden();
@@ -142,13 +225,14 @@ public class MainActivity extends Activity {
         w.postDelayed(()->{if(w==current()&&target.equals(w.getUrl()))w.scrollTo(x,y);},300);
     }
     private void show(WebView w){
+        clearPageIssue();
         if(current()!=null)current().setVisibility(View.GONE);
         pages.add(w); frame.addView(w,new FrameLayout.LayoutParams(-1,-1)); w.setVisibility(View.VISIBLE);
     }
     private void close(WebView w){
         if(w==null||pages.size()<=1)return;
         blobs.cancel(w);uploads.cancel(w);folders.cancel(w);cancelCamera(w);
-        if(w==current())hideFullScreen();
+        if(w==current()){hideFullScreen();clearPageIssue();}
         pages.remove(w);frame.removeView(w);w.destroy();
         if(current()!=null){current().setVisibility(View.VISIBLE);status.setText(current().getTitle());}
     }
@@ -183,13 +267,19 @@ public class MainActivity extends Activity {
                 if(trusted(u)||"about:blank".equals(u.toString()))return false;
                 external(u); if(v!=pages.peekFirst())v.post(()->close(v));return true;
             }
-            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){if(v==current())progress.setVisibility(View.VISIBLE);blobs.cancel(v);uploads.cancel(v);folders.cancel(v);cancelCamera(v);}
+            @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){if(v==current()){clearPageIssue();progress.setVisibility(View.VISIBLE);}blobs.cancel(v);uploads.cancel(v);folders.cancel(v);cancelCamera(v);}
             @Override public void onPageFinished(WebView v,String url){
                 if(trusted(url)&&!documentStart&&!bridgeScript.isEmpty())v.evaluateJavascript(bridgeScript,null);
                 if(v==current()){status.setText(v.getTitle()==null?"Gölkent":v.getTitle());progress.setVisibility(View.GONE);restoreScroll(v,url);}
                 CookieManager.getInstance().flush();
             }
-            @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){if(r.isForMainFrame())toast("Sayfa yüklenemedi. Bağlantıyı kontrol edip yenileyin.");}
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (v != current() || !r.isForMainFrame()) return;
+                boolean retry = "GET".equals(r.getMethod()) && SessionState.safe(r.getUrl().toString());
+                showPageIssue("Bağlantı hatası (" + e.getErrorCode() + ")", retry,
+                    retry ? "Sayfa açılamadı. Yeniden denemek için dokunun."
+                          : "Sayfa açılamadı. Ana sayfaya dönmek için dokunun.");
+            }
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
                 blobs.cancel(v);uploads.cancel(v);folders.cancel(v);cancelCamera(v);
                 boolean active=v==current();if(active)hideFullScreen();
@@ -199,7 +289,10 @@ public class MainActivity extends Activity {
                 toast("Sayfa işlemi yeniden başlatıldı. Kaydedilmemiş girişleri kontrol edin.");
                 return true;
             }
-            @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel();toast("Güvenli bağlantı doğrulanamadı.");}
+            @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){
+                h.cancel();
+                toast("Güvenli bağlantı doğrulanamadı.");
+            }
         });
         w.setWebChromeClient(new WebChromeClient(){
             @Override public void onShowCustomView(View view,CustomViewCallback callback){if(w==current()&&trusted(w.getUrl()))showFullScreen(view,callback);else callback.onCustomViewHidden();}
@@ -273,7 +366,7 @@ public class MainActivity extends Activity {
                 case "begin": case "chunk": case "finish": case "abort":
                     blobs.execute(w,m,response->{try{reply.postMessage(response.toString());}catch(Exception ignored){}});return;
                 case "copy": String text=m.getString("text");if(text.length()>65536)throw new IOException("Metin çok uzun");
-                    ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Gölkent",text));break;
+                    copyText(text);break;
                 case "print": print(w);break;
                 default: throw new IOException("Bilinmeyen işlem");
             }
