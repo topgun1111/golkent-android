@@ -66,6 +66,44 @@ public class PortalRuntimeTest {
         }
         return null;
     }
+    @Test public void patchReconstructsBytesAndRejectsInvalidOffsets() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory(context.getCacheDir().toPath(), "patch-test");
+        java.io.File base = dir.resolve("base.apk").toFile();
+        java.io.File patch = dir.resolve("update.crp").toFile();
+        java.io.File target = dir.resolve("target.apk").toFile();
+        try {
+            java.nio.file.Files.write(base.toPath(), new byte[]{1, 2, 3, 4});
+            for (int offset : new int[]{1, 3}) {
+                try (java.io.DataOutputStream recipe = new java.io.DataOutputStream(
+                        new java.util.zip.GZIPOutputStream(new java.io.FileOutputStream(patch)))) {
+                    recipe.writeInt(0x43525031);
+                    recipe.writeInt(3);
+                    recipe.writeInt(2);
+                    recipe.writeInt(offset);
+                    recipe.writeInt(-1);
+                    recipe.writeByte(9);
+                }
+                if (offset == 1) {
+                    ApkPatch.apply(base, patch, target, 3);
+                    assertArrayEquals(new byte[]{2, 3, 9}, java.nio.file.Files.readAllBytes(target.toPath()));
+                } else {
+                    try {
+                        ApkPatch.apply(base, patch, target, 3);
+                        fail("Out-of-range source offset was accepted");
+                    } catch (java.io.IOException expected) {
+                        assertEquals("Invalid source range", expected.getMessage());
+                    }
+                }
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(target.toPath());
+            java.nio.file.Files.deleteIfExists(patch.toPath());
+            java.nio.file.Files.deleteIfExists(base.toPath());
+            java.nio.file.Files.deleteIfExists(dir);
+        }
+    }
+
     @Test public void launchRenderAndExportBlob() throws Exception {
         Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();
         String name="golkent-test-"+UUID.randomUUID()+".txt";

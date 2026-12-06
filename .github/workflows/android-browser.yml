@@ -42,6 +42,23 @@ jobs:
           gradle --no-daemon :app:assembleDebug :app:lintDebug
       - name: Test update patch generator
         run: python3 android-browser/tools/test_update.py
+      - name: Build permanently signed candidate
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.signed_candidate
+        working-directory: android-browser
+        env:
+          GOLKENT_KEYSTORE_BASE64: ${{ secrets.GOLKENT_KEYSTORE_BASE64 }}
+          GOLKENT_KEYSTORE_PASSWORD: ${{ secrets.GOLKENT_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$GOLKENT_KEYSTORE_BASE64" && test -n "$GOLKENT_KEYSTORE_PASSWORD" || { echo "::error::Configure permanent signing secrets first"; exit 1; }
+          umask 077
+          export GOLKENT_KEYSTORE_PATH="$RUNNER_TEMP/golkent-release.p12"
+          trap 'rm -f "$GOLKENT_KEYSTORE_PATH"' EXIT
+          printf '%s' "$GOLKENT_KEYSTORE_BASE64" | base64 --decode > "$GOLKENT_KEYSTORE_PATH"
+          gradle --no-daemon :app:assembleRelease :app:lintRelease
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+          python3 tools/prepare_release.py app/build/outputs/apk/release/app-release.apk "$ANDROID_HOME/build-tools/35.0.0" "$RUNNER_TEMP/golkent-candidate" "$(sed -n 's/^versionName=//p' version.properties)-${GITHUB_SHA:0:8}" "$(sed -n 's/^versionCode=//p' version.properties)"
+          echo "GOLKENT_CANDIDATE=$RUNNER_TEMP/golkent-candidate" >> "$GITHUB_ENV"
       - name: Configure emulator acceleration
         id: accel
         run: |
@@ -74,20 +91,3 @@ jobs:
       - name: Verify debug APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android-browser/app/build/outputs/apk/debug/app-debug.apk
-      - name: Build permanently signed candidate
-        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.signed_candidate
-        working-directory: android-browser
-        env:
-          GOLKENT_KEYSTORE_BASE64: ${{ secrets.GOLKENT_KEYSTORE_BASE64 }}
-          GOLKENT_KEYSTORE_PASSWORD: ${{ secrets.GOLKENT_KEYSTORE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$GOLKENT_KEYSTORE_BASE64" && test -n "$GOLKENT_KEYSTORE_PASSWORD" || { echo "::error::Configure permanent signing secrets first"; exit 1; }
-          umask 077
-          export GOLKENT_KEYSTORE_PATH="$RUNNER_TEMP/golkent-release.p12"
-          trap 'rm -f "$GOLKENT_KEYSTORE_PATH"' EXIT
-          printf '%s' "$GOLKENT_KEYSTORE_BASE64" | base64 --decode > "$GOLKENT_KEYSTORE_PATH"
-          gradle --no-daemon :app:assembleRelease :app:lintRelease
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-          python3 tools/make_update.py app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/golkent-candidate" "$(sed -n 's/^versionName=//p' version.properties)-${GITHUB_SHA:0:8}" "$(sed -n 's/^versionCode=//p' version.properties)"
-          echo "Signed candidate and update manifest prepared; no production publication."
